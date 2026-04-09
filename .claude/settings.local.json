@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cmd.exe /c \"pip install flask\")",
+      "Bash(cmd.exe /c \"pip --version\")",
+      "Bash(cmd.exe /c \"pip3 --version\")",
+      "Bash(ls /c/Python*/python.exe)",
+      "Bash(ls /c/Python*/)"
+    ]
+  }
+}
