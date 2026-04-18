@@ -8,3 +8,32 @@ build/
 .env
 .venv/
 venv/
+
+# Data & uploads
+uploads/
+data/
+*.pkl
+
+# FAISS index
+*.faiss
+
+# Node
+dashboard/node_modules/
+dashboard/.next/
+dashboard/out/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Coverage
+htmlcov/
+coverage.xml
+.coverage
+.mypy_cache/
+.ruff_cache/

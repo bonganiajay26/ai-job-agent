@@ -1,0 +1,217 @@
+---
+# ── API Deployment ─────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: job-agent-api
+  labels:
+    app: job-agent-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: job-agent-api
+  template:
+    metadata:
+      labels:
+        app: job-agent-api
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/your-org/job-agent-api:latest
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: job-agent-secrets
+            - configMapRef:
+                name: job-agent-config
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "2Gi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - name: uploads
+              mountPath: /app/uploads
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: uploads-pvc
+---
+# ── API Service ────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: job-agent-api
+spec:
+  selector:
+    app: job-agent-api
+  ports:
+    - port: 80
+      targetPort: 8000
+  type: ClusterIP
+---
+# ── Celery Worker Deployment ───────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: job-agent-worker
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: job-agent-worker
+  template:
+    metadata:
+      labels:
+        app: job-agent-worker
+    spec:
+      containers:
+        - name: worker
+          image: ghcr.io/your-org/job-agent-api:latest
+          command:
+            - celery
+            - -A
+            - tasks.celery_tasks.celery_app
+            - worker
+            - --loglevel=info
+            - -Q
+            - pipeline,scraping,applications
+            - -c
+            - "2"
+          envFrom:
+            - secretRef:
+                name: job-agent-secrets
+            - configMapRef:
+                name: job-agent-config
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "4Gi"
+          volumeMounts:
+            - name: uploads
+              mountPath: /app/uploads
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: uploads-pvc
+---
+# ── Dashboard Deployment ───────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: job-agent-dashboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: job-agent-dashboard
+  template:
+    metadata:
+      labels:
+        app: job-agent-dashboard
+    spec:
+      containers:
+        - name: dashboard
+          image: ghcr.io/your-org/job-agent-dashboard:latest
+          ports:
+            - containerPort: 3000
+          env:
+            - name: NEXT_PUBLIC_API_URL
+              value: "http://job-agent-api/api/v1"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: job-agent-dashboard
+spec:
+  selector:
+    app: job-agent-dashboard
+  ports:
+    - port: 80
+      targetPort: 3000
+  type: ClusterIP
+---
+# ── Ingress ────────────────────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: job-agent-ingress
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  tls:
+    - hosts:
+        - yourdomain.com
+      secretName: job-agent-tls
+  rules:
+    - host: yourdomain.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: job-agent-api
+                port:
+                  number: 80
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: job-agent-dashboard
+                port:
+                  number: 80
+---
+# ── PersistentVolumeClaim ──────────────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads-pvc
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 10Gi
+---
+# ── ConfigMap ──────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: job-agent-config
+data:
+  OPENAI_MODEL: "gpt-4o"
+  MIN_MATCH_SCORE: "0.70"
+  MAX_JOBS_PER_RUN: "100"
+  SEARCH_INTERVAL_MINUTES: "60"
+  DATABASE_URL: "postgresql+asyncpg://postgres:postgres@postgres-service:5432/job_agent"
+  REDIS_URL: "redis://redis-service:6379/0"
+  CELERY_BROKER_URL: "redis://redis-service:6379/0"
+  CELERY_RESULT_BACKEND: "redis://redis-service:6379/1"
